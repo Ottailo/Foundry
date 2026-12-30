@@ -1,0 +1,17 @@
+{
+  "suite": "Ottailo Suite",
+  "version": "1.0.0",
+  "tools": [
+    { "name": "Foundry", "runtime": "python", "domain": "Suite maintenance, repo-diff, radar, bloat-check, VPS sync" },
+    { "name": "Forma", "runtime": "node", "domain": "UI presets, motion primitives, Playwright 14-check audit" },
+    { "name": "Cutline", "runtime": "python", "domain": "Storyboard, film-gate, beat-grid, clock-check" },
+    { "name": "Aegis", "runtime": "python", "domain": "Secrets scan, RLS audit, SQL lint, code hygiene" },
+    { "name": "Atlas", "runtime": "python", "domain": "Sandbox, env doctor, service health, runtime budget" },
+    { "name": "EdgeLab", "runtime": "python", "domain": "Purged CV, Deflated Sharpe Ratio, risk simulation" },
+    { "name": "Veritas", "runtime": "python", "domain": "GRIM statistical integrity, citation verify, DOM probe" },
+    { "name": "Beacon", "runtime": "python", "domain": "SEO/GEO audit, CRO landing/CTA lint" },
+    { "name": "Persona", "runtime": "python", "domain": "Humanizer lint, ATS CV check, SVG structure check" },
+    { "name": "Conduit", "runtime": "python", "domain": "Schema validation, DAG lint, OSS license check" },
+    { "name": "Voxel", "runtime": "node", "domain": "GLSL/Three.js shader lint, scene draw-call budget" }
+  ]
+}
