@@ -1,17 +1,17 @@
 {
   "suite": "Ottailo Suite",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "tools": [
-    { "name": "Foundry", "runtime": "python", "domain": "Suite maintenance, repo-diff, radar, bloat-check, VPS sync" },
-    { "name": "Forma", "runtime": "node", "domain": "UI presets, motion primitives, Playwright 14-check audit" },
-    { "name": "Cutline", "runtime": "python", "domain": "Storyboard, film-gate, beat-grid, clock-check" },
-    { "name": "Aegis", "runtime": "python", "domain": "Secrets scan, RLS audit, SQL lint, code hygiene" },
-    { "name": "Atlas", "runtime": "python", "domain": "Sandbox, env doctor, service health, runtime budget" },
-    { "name": "EdgeLab", "runtime": "python", "domain": "Purged CV, Deflated Sharpe Ratio, risk simulation" },
-    { "name": "Veritas", "runtime": "python", "domain": "GRIM statistical integrity, citation verify, DOM probe" },
-    { "name": "Beacon", "runtime": "python", "domain": "SEO/GEO audit, CRO landing/CTA lint" },
-    { "name": "Persona", "runtime": "python", "domain": "Humanizer lint, ATS CV check, SVG structure check" },
-    { "name": "Conduit", "runtime": "python", "domain": "Schema validation, DAG lint, OSS license check" },
-    { "name": "Voxel", "runtime": "node", "domain": "GLSL/Three.js shader lint, scene draw-call budget" }
+    { "name": "Foundry", "runtime": "python", "domain": "Suite doctor, parallel test-all, registry-sync, repo-diff, skills-check, radar, onboard, bloat-check, VPS sync" },
+    { "name": "Forma", "runtime": "node", "domain": "UI presets, motion primitives, static CSS/JSX anti-slop scanner, Playwright 16-check audit" },
+    { "name": "Cutline", "runtime": "python", "domain": "Storyboard, script-gate, film-gate --qc, timeline-check, subtitle-lint, beat-grid, clock-check" },
+    { "name": "Aegis", "runtime": "python", "domain": "Secrets scan, RLS + FORCE RLS audit, SQL lint, supply-chain-check, egress/taint scan, SARIF export" },
+    { "name": "Atlas", "runtime": "python", "domain": "Sandbox, env doctor, service health, runtime budget, compose/systemd/dockerfile/gha lint, llm-probe" },
+    { "name": "EdgeLab", "runtime": "python", "domain": "Purged CV, CPCV+PBO, Deflated Sharpe Ratio, OHLC audit, Monte Carlo permutation, 3-state risk sim" },
+    { "name": "Veritas", "runtime": "python", "domain": "GRIM/GRIMMER statistical integrity, SSRF-guarded citation & grounding verify, PRISMA audit, DOM/schema probe" },
+    { "name": "Beacon", "runtime": "python", "domain": "SEO/GEO/header/WAF audit, sitemap-audit, CRO landing/CTA & pricing lint" },
+    { "name": "Persona", "runtime": "python", "domain": "Humanizer lint, rewrite fidelity-check, voice-score, ATS CV check, STAR lint, SVG check" },
+    { "name": "Conduit", "runtime": "python", "domain": "Schema/contract validation, DAG deadlock/back-edge lint, handoff/prompt lint, OSS license check" },
+    { "name": "Voxel", "runtime": "node", "domain": "GLSL/Three.js shader/PBR lint, per-variable dispose, mesh-audit, scene draw-call budget" }
   ]
 }

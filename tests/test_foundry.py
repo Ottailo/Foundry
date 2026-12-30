@@ -258,6 +258,59 @@ class TestFoundryMaintain(unittest.TestCase):
             self.assertTrue(any("pinnedSources[0] missing or empty sha" in v for v in broken["violations"]))
             self.assertTrue(any("pinnedSources[0] missing or empty license" in v for v in broken["violations"]))
 
+    def test_doctor_parallel_and_registry_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            suite_dir = Path(tmp) / "suite"
+            _write_manifest(suite_dir / "Alpha", {
+                "name": "Alpha",
+                "version": "1.0.0",
+                "personal_use": True,
+                "testCmd": "python -c \"print('ok')\"",
+                "pinnedSources": [{"repo": "demo", "sha": "abc1234", "license": "MIT"}],
+            })
+            _write_manifest(suite_dir / "Foundry", {
+                "name": "Foundry",
+                "version": "1.0.0",
+                "personal_use": True,
+                "testCmd": "python -c \"print('ok')\"",
+                "pinnedSources": [],
+            })
+            reg_path = suite_dir / "Foundry" / "SUITE_REGISTRY.json"
+            reg_path.write_text(json.dumps({"tools": [{"name": "Alpha"}, {"name": "Foundry"}]}), encoding="utf-8")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = maintain.main(["doctor", "--suite-dir", str(suite_dir), "--json"])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["checks"]["test_all"]["passed"], 2)
+
+            reg_path.write_text(json.dumps({"tools": [{"name": "Alpha"}]}), encoding="utf-8")
+            buf_drift = io.StringIO()
+            with redirect_stdout(buf_drift):
+                rc_drift = maintain.main(["doctor", "--suite-dir", str(suite_dir), "--json"])
+            self.assertEqual(rc_drift, 1)
+            drift_payload = json.loads(buf_drift.getvalue())
+            self.assertFalse(drift_payload["checks"]["manifest_audit"]["ok"])
+            self.assertTrue(any("Foundry" in i for i in drift_payload["checks"]["manifest_audit"]["issues"]))
+
+    def test_audit_skill_tokens_budget_and_top(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skills_dir = Path(tmp) / "skills"
+            (skills_dir / "heavy").mkdir(parents=True)
+            (skills_dir / "heavy" / "SKILL.md").write_text("---\nname: heavy\ndescription: " + ("x" * 200) + "\n---\n", encoding="utf-8")
+            (skills_dir / "light").mkdir(parents=True)
+            (skills_dir / "light" / "SKILL.md").write_text("---\nname: light\ndescription: " + ("y" * 40) + "\n---\n", encoding="utf-8")
+
+            ok, stats = maintain._audit_skill_tokens(skills_dir, budget=100, top_n=1)
+            self.assertTrue(ok)
+            self.assertEqual(stats["total_tokens"], 60)
+            self.assertEqual(stats["top"][0]["skill"], "heavy")
+
+            fail_ok, _ = maintain._audit_skill_tokens(skills_dir, budget=40, top_n=2)
+            self.assertFalse(fail_ok)
+
 
 if __name__ == "__main__":
     unittest.main()

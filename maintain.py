@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import io
 import json
 import os
 import re
@@ -16,7 +18,11 @@ FOUNDRY_DIR = Path(__file__).resolve().parent
 DEFAULT_SUITE_DIR = FOUNDRY_DIR.parent
 DEFAULT_WORKSPACE = DEFAULT_SUITE_DIR.parent
 DEFAULT_REPOS_DIR = DEFAULT_WORKSPACE / "Repos"
-RADAR_SCRIPT = DEFAULT_WORKSPACE / ".agents" / "skills" / "skill-foundry" / "scripts" / "radar.py"
+DEFAULT_REGISTRY = FOUNDRY_DIR / "SUITE_REGISTRY.json"
+SKILLS_SCRIPTS_DIR = DEFAULT_WORKSPACE / ".agents" / "skills" / "skill-foundry" / "scripts"
+RADAR_SCRIPT = SKILLS_SCRIPTS_DIR / "radar.py"
+ADD_REPO_SCRIPT = SKILLS_SCRIPTS_DIR / "add_repo.py"
+SYNC_SKILLS_SCRIPT = DEFAULT_WORKSPACE / ".agents" / "scripts" / "sync_and_verify.py"
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache"}
 SCAN_EXTS = {".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".css", ".html", ".md", ".json"}
@@ -94,6 +100,56 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_single_tool_test(tool_dir: Path, data: dict) -> dict:
+    """Execute one tool's testCmd and return a structured result dict."""
+    name = data.get("name", tool_dir.name)
+    test_cmd = data.get("testCmd")
+    if not test_cmd:
+        return {"tool": name, "ok": False, "error": "missing testCmd", "duration_s": 0.0, "stdout": "", "stderr": ""}
+
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        test_cmd,
+        cwd=str(tool_dir),
+        shell=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    dt = round(time.monotonic() - t0, 2)
+    return {
+        "tool": name,
+        "testCmd": test_cmd,
+        "ok": proc.returncode == 0,
+        "returncode": proc.returncode,
+        "duration_s": dt,
+        "stdout": proc.stdout.strip(),
+        "stderr": proc.stderr.strip(),
+    }
+
+
+def _run_all_tests(manifests: list[tuple[Path, dict]], parallel: bool = False, workers: int = 0, no_fail_fast: bool = False) -> tuple[bool, list[dict]]:
+    """Run tests across manifests sequentially or in parallel, returning (all_ok, results)."""
+    results: list[dict] = []
+    if parallel:
+        max_workers = workers if workers > 0 else min(8, max(1, len(manifests)))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            results = list(pool.map(lambda item: _run_single_tool_test(item[0], item[1]), manifests))
+        failed = any(not r["ok"] for r in results)
+        return (not failed), results
+
+    failed = False
+    for tool_dir, data in manifests:
+        res = _run_single_tool_test(tool_dir, data)
+        results.append(res)
+        if not res["ok"]:
+            failed = True
+            if not no_fail_fast:
+                break
+    return (not failed), results
+
+
 def cmd_test_all(args: argparse.Namespace) -> int:
     suite_dir = Path(args.suite_dir).resolve()
     manifests = discover_manifests(suite_dir)
@@ -101,57 +157,28 @@ def cmd_test_all(args: argparse.Namespace) -> int:
         print(f"No suite tools found in {suite_dir}", file=sys.stderr)
         return 1
 
-    results = []
-    failed = False
-    for tool_dir, data in manifests:
-        name = data.get("name", tool_dir.name)
-        test_cmd = data.get("testCmd")
-        if not test_cmd:
-            results.append({"tool": name, "ok": False, "error": "missing testCmd", "duration_s": 0.0})
-            failed = True
-            if not args.no_fail_fast:
-                break
-            continue
-
-        t0 = time.monotonic()
-        proc = subprocess.run(
-            test_cmd,
-            cwd=str(tool_dir),
-            shell=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        dt = round(time.monotonic() - t0, 2)
-        ok = proc.returncode == 0
-        results.append({
-            "tool": name,
-            "ok": ok,
-            "returncode": proc.returncode,
-            "duration_s": dt,
-            "stdout": proc.stdout.strip(),
-            "stderr": proc.stderr.strip(),
-        })
-        if not args.json:
-            tag = "PASS" if ok else "FAIL"
-            print(f"[{tag}] {name} ({dt}s): {test_cmd}")
-            if not ok:
-                if proc.stdout.strip():
-                    print(proc.stdout.strip())
-                if proc.stderr.strip():
-                    print(proc.stderr.strip(), file=sys.stderr)
-        if not ok:
-            failed = True
-            if not args.no_fail_fast:
-                break
+    all_ok, results = _run_all_tests(
+        manifests,
+        parallel=bool(getattr(args, "parallel", False)),
+        workers=int(getattr(args, "workers", 0) or 0),
+        no_fail_fast=bool(getattr(args, "no_fail_fast", False)),
+    )
 
     if args.json:
-        print(json.dumps({"passed": not failed, "results": results}, indent=2))
+        print(json.dumps({"passed": all_ok, "results": results}, indent=2))
     else:
+        for res in results:
+            tag = "PASS" if res["ok"] else "FAIL"
+            cmd_str = res.get("testCmd") or res.get("error", "")
+            print(f"[{tag}] {res['tool']} ({res['duration_s']}s): {cmd_str}")
+            if not res["ok"]:
+                if res.get("stdout"):
+                    print(res["stdout"])
+                if res.get("stderr"):
+                    print(res["stderr"], file=sys.stderr)
         passed_n = sum(1 for r in results if r["ok"])
         print(f"Summary: {passed_n}/{len(results)} passed.")
-    return 1 if failed else 0
+    return 0 if all_ok else 1
 
 
 def _resolve_repo_name(src) -> str:
@@ -447,6 +474,27 @@ def _validate_manifest(manifest_path: Path) -> list[str]:
     return violations
 
 
+def _check_registry_sync(suite_dir: Path, registry_path: Path) -> list[str]:
+    """Verify SUITE_REGISTRY.json tool list matches discovered suite/<Tool> manifests."""
+    if not registry_path.is_file():
+        return []
+    try:
+        reg = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"invalid SUITE_REGISTRY.json: {exc}"]
+
+    reg_names = {str(t.get("name", "")).strip() for t in (reg.get("tools") or []) if isinstance(t, dict) and t.get("name")}
+    actual_names = {data.get("name", tool_dir.name) for tool_dir, data in discover_manifests(suite_dir)}
+    violations: list[str] = []
+    missing_from_reg = sorted(actual_names - reg_names)
+    extra_in_reg = sorted(reg_names - actual_names)
+    if missing_from_reg:
+        violations.append(f"SUITE_REGISTRY.json missing tools: {', '.join(missing_from_reg)}")
+    if extra_in_reg:
+        violations.append(f"SUITE_REGISTRY.json has unknown tools: {', '.join(extra_in_reg)}")
+    return violations
+
+
 def cmd_manifest_audit(args: argparse.Namespace) -> int:
     suite_dir = Path(args.suite_dir).resolve()
     if not suite_dir.is_dir():
@@ -463,17 +511,147 @@ def cmd_manifest_audit(args: argparse.Namespace) -> int:
             all_ok = False
         report.append({"tool": tool_dir.name, "ok": ok, "violations": violations})
 
+    registry_path = Path(args.registry).resolve() if getattr(args, "registry", None) else (suite_dir / "Foundry" / "SUITE_REGISTRY.json")
+    registry_violations = _check_registry_sync(suite_dir, registry_path)
+    if registry_violations:
+        all_ok = False
+
     if args.json:
-        print(json.dumps({"ok": all_ok, "count": len(report), "tools": report}, indent=2))
+        print(json.dumps({"ok": all_ok, "count": len(report), "tools": report, "registry_violations": registry_violations}, indent=2))
     else:
         for r in report:
             tag = "PASS" if r["ok"] else "FAIL"
             print(f"[{tag}] {r['tool']}")
             for v in r["violations"]:
                 print(f"       - {v}")
+        for v in registry_violations:
+            print(f"[FAIL] Registry: {v}")
         passed = sum(1 for r in report if r["ok"])
         print(f"Summary: {passed}/{len(report)} manifests valid.")
     return 0 if all_ok else 1
+
+
+def _run_external_python(script_path: Path, extra_args: list[str], missing_msg: str) -> int:
+    """Delegate to a Tier 1 workspace script with -I, degrading cleanly if absent (e.g. on VPS)."""
+    if not script_path.is_file():
+        print(missing_msg, file=sys.stderr)
+        return 1
+    proc = subprocess.run([sys.executable, "-I", str(script_path), *extra_args])
+    return proc.returncode
+
+
+def cmd_onboard(args: argparse.Namespace) -> int:
+    return _run_external_python(
+        ADD_REPO_SCRIPT,
+        [args.url, *args.add_args],
+        f"add_repo.py not found at {ADD_REPO_SCRIPT} (workspace-only Tier 3 onboarding)",
+    )
+
+
+def _audit_skill_tokens(skills_dir: Path, budget: int = 0, top_n: int = 0) -> tuple[bool, dict]:
+    """Measure SKILL.md description token cost (~chars/4) inspired by agent-skills-doctor."""
+    entries: list[dict] = []
+    if skills_dir.is_dir():
+        for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+            text = skill_md.read_text(encoding="utf-8", errors="replace")
+            desc = ""
+            m = re.search(r"^description:\s*(.+)$", text, re.MULTILINE)
+            if m:
+                desc = m.group(1).strip().strip("'\"")
+            tokens = max(1, len(desc) // 4) if desc else 0
+            entries.append({"skill": skill_md.parent.name, "desc_chars": len(desc), "tokens": tokens, "lines": len(text.splitlines())})
+    entries.sort(key=lambda e: e["tokens"], reverse=True)
+    total_tokens = sum(e["tokens"] for e in entries)
+    ok = True if budget <= 0 else (total_tokens <= budget)
+    return ok, {"ok": ok, "total_tokens": total_tokens, "budget": budget, "top": entries[:top_n] if top_n > 0 else entries[:5], "count": len(entries)}
+
+
+def cmd_skills_check(args: argparse.Namespace) -> int:
+    extra = ["--sync"] if args.sync else []
+    budget = int(getattr(args, "budget", 0) or 0)
+    top_n = int(getattr(args, "top", 0) or 0)
+    if not SYNC_SKILLS_SCRIPT.is_file():
+        msg = f"sync_and_verify.py not found at {SYNC_SKILLS_SCRIPT} (skipping on standalone/VPS host)"
+        if args.allow_missing:
+            print(f"[SKIP] {msg}")
+            return 0
+        print(msg, file=sys.stderr)
+        return 1
+    rc = _run_external_python(SYNC_SKILLS_SCRIPT, extra, "")
+    if budget > 0 or top_n > 0:
+        ok, stats = _audit_skill_tokens(DEFAULT_WORKSPACE / ".agents" / "skills", budget=budget, top_n=top_n)
+        print(f"Skill Token Budget: {stats['total_tokens']} tokens across {stats['count']} skills" + (f" (budget={budget})" if budget > 0 else ""))
+        for item in stats["top"]:
+            print(f"  - {item['skill']}: ~{item['tokens']} tokens ({item['lines']} lines)")
+        if not ok:
+            print(f"[FAIL] Skill token budget exceeded: {stats['total_tokens']} > {budget}", file=sys.stderr)
+            return 1
+    return rc
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    """Single-command suite health gate: manifest-audit + registry-sync + bloat-check + parallel test-all."""
+    suite_dir = Path(args.suite_dir).resolve()
+    manifests = discover_manifests(suite_dir)
+    if not manifests:
+        print(f"No suite tools found in {suite_dir}", file=sys.stderr)
+        return 1
+
+    manifest_ok = True
+    manifest_issues: list[str] = []
+    for tool_dir, _ in manifests:
+        v = _validate_manifest(tool_dir / "engine.manifest.json")
+        if v:
+            manifest_ok = False
+            manifest_issues.extend(f"{tool_dir.name}: {item}" for item in v)
+
+    reg_path = suite_dir / "Foundry" / "SUITE_REGISTRY.json"
+    reg_issues = _check_registry_sync(suite_dir, reg_path)
+    if reg_issues:
+        manifest_ok = False
+        manifest_issues.extend(reg_issues)
+
+    bloat_buf = io.StringIO()
+    bloat_args = argparse.Namespace(suite_dir=str(suite_dir), max_files=args.max_files, json=True)
+    orig_stdout = sys.stdout
+    try:
+        sys.stdout = bloat_buf
+        bloat_rc = cmd_bloat_check(bloat_args)
+    finally:
+        sys.stdout = orig_stdout
+    bloat_data = json.loads(bloat_buf.getvalue())
+    bloat_ok = bloat_rc == 0
+
+    tests_ok, test_results = _run_all_tests(manifests, parallel=not args.sequential, workers=args.workers, no_fail_fast=True)
+
+    overall_ok = manifest_ok and bloat_ok and tests_ok
+    payload = {
+        "ok": overall_ok,
+        "suite_dir": str(suite_dir),
+        "checks": {
+            "manifest_audit": {"ok": manifest_ok, "issues": manifest_issues},
+            "bloat_check": {"ok": bloat_ok, "tools": bloat_data.get("tools", [])},
+            "test_all": {"ok": tests_ok, "passed": sum(1 for r in test_results if r["ok"]), "total": len(test_results), "results": test_results},
+        },
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Foundry Doctor ({len(manifests)} tools in {suite_dir}):")
+        print(f"  [{'PASS' if manifest_ok else 'FAIL'}] manifest-audit & registry-sync")
+        for issue in manifest_issues:
+            print(f"         - {issue}")
+        print(f"  [{'PASS' if bloat_ok else 'FAIL'}] bloat-check")
+        for t in bloat_data.get("tools", []):
+            if not t.get("ok"):
+                print(f"         - {t['tool']}: {', '.join(t.get('violations', []))}")
+        passed_n = sum(1 for r in test_results if r["ok"])
+        print(f"  [{'PASS' if tests_ok else 'FAIL'}] test-all ({passed_n}/{len(test_results)} passed)")
+        for r in test_results:
+            if not r["ok"]:
+                print(f"         - {r['tool']} failed ({r.get('duration_s', 0)}s)")
+    return 0 if overall_ok else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -487,6 +665,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_test = sub.add_parser("test-all", help="Run every tool's testCmd, failing fast on regression")
     p_test.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
     p_test.add_argument("--no-fail-fast", action="store_true")
+    p_test.add_argument("--parallel", action="store_true", help="Run tool test suites concurrently")
+    p_test.add_argument("--workers", type=int, default=0, help="Max worker threads when --parallel is set")
     p_test.add_argument("--json", action="store_true")
 
     p_diff = sub.add_parser("diff-repos", help="Compare Repos/<name> HEAD vs pinnedSources[].sha")
@@ -504,11 +684,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audit = sub.add_parser("manifest-audit", help="Validate all suite/*/engine.manifest.json files")
     p_audit.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
+    p_audit.add_argument("--registry", default="")
     p_audit.add_argument("--json", action="store_true")
 
     p_radar = sub.add_parser("radar", help="Delegate to skill-foundry radar.py (doctor, status, harvest, triage, plan)")
     p_radar.add_argument("radar_cmd", choices=["doctor", "status", "harvest", "triage", "plan"])
     p_radar.add_argument("radar_args", nargs=argparse.REMAINDER)
+
+    p_onboard = sub.add_parser("onboard", help="Safely sparse-clone/dry-run a GitHub repo via skill-foundry add_repo.py")
+    p_onboard.add_argument("url")
+    p_onboard.add_argument("add_args", nargs=argparse.REMAINDER)
+
+    p_skills = sub.add_parser("skills-check", help="Validate/sync Tier 1 .agents/skills harnesses via sync_and_verify.py")
+    p_skills.add_argument("--sync", action="store_true")
+    p_skills.add_argument("--allow-missing", action="store_true")
+    p_skills.add_argument("--budget", type=int, default=0, help="Fail if total skill description tokens exceed budget")
+    p_skills.add_argument("--top", type=int, default=0, help="Show top N heaviest skills by token cost")
+
+    p_doctor = sub.add_parser("doctor", help="Run manifest-audit, registry-sync, bloat-check, and parallel test-all")
+    p_doctor.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
+    p_doctor.add_argument("--max-files", type=int, default=15)
+    p_doctor.add_argument("--sequential", action="store_true")
+    p_doctor.add_argument("--workers", type=int, default=0)
+    p_doctor.add_argument("--json", action="store_true")
 
     p_bloat = sub.add_parser("bloat-check", help="Verify each tool stays lean with valid personal_use manifest")
     p_bloat.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
@@ -528,6 +726,9 @@ def main(argv: list[str] | None = None) -> int:
         "upgrade-brief": cmd_upgrade_brief,
         "manifest-audit": cmd_manifest_audit,
         "radar": cmd_radar,
+        "onboard": cmd_onboard,
+        "skills-check": cmd_skills_check,
+        "doctor": cmd_doctor,
         "bloat-check": cmd_bloat_check,
     }
     return handlers[args.cmd](args)
