@@ -311,6 +311,78 @@ class TestFoundryMaintain(unittest.TestCase):
             fail_ok, _ = maintain._audit_skill_tokens(skills_dir, budget=40, top_n=2)
             self.assertFalse(fail_ok)
 
+    def test_studio_audit_tiers_frontmatter_and_leak_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            suite_dir = Path(tmp) / "suite"
+            build_dir = suite_dir / "BuildStudio"
+            _write_manifest(build_dir, {
+                "name": "BuildStudio",
+                "version": "2.0.0",
+                "studioTier": "build",
+                "personal_use": True,
+                "testCmd": "python -m unittest",
+                "pinnedSources": [],
+            })
+            for doc in ("AGENTS.md", "CLAUDE.md", "README.md", "docs/TOOLS.md", "THIRD_PARTY_NOTICES.md"):
+                p = build_dir / doc
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("# Doc\n", encoding="utf-8")
+            (build_dir / "skills" / "core").mkdir(parents=True)
+            (build_dir / "skills" / "core" / "SKILL.md").write_text(
+                "---\nname: core\ndescription: Core studio workflow.\n---\n# Core\n",
+                encoding="utf-8",
+            )
+            (build_dir / "setup").mkdir()
+            (build_dir / "setup" / "install.py").write_text("print('ok')\n", encoding="utf-8")
+            (build_dir / "templates").mkdir()
+            (build_dir / "templates" / "starter.txt").write_text("ok\n", encoding="utf-8")
+            (build_dir / "pipelines").mkdir()
+            (build_dir / "pipelines" / "run.py").write_text("print('ok')\n", encoding="utf-8")
+
+            audit_dir = suite_dir / "AuditStudio"
+            _write_manifest(audit_dir, {
+                "name": "AuditStudio",
+                "version": "2.0.0",
+                "studioTier": "audit",
+                "personal_use": True,
+                "testCmd": "python -m unittest",
+                "pinnedSources": [],
+            })
+            for doc in ("AGENTS.md", "CLAUDE.md", "README.md", "docs/TOOLS.md", "THIRD_PARTY_NOTICES.md"):
+                p = audit_dir / doc
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("# Doc\n", encoding="utf-8")
+            (audit_dir / "skills" / "lint").mkdir(parents=True)
+            (audit_dir / "skills" / "lint" / "SKILL.md").write_text(
+                "---\nname: lint\ndescription: Audit workflow.\n---\n# Lint\n",
+                encoding="utf-8",
+            )
+            (audit_dir / "setup").mkdir()
+            (audit_dir / "setup" / "install.py").write_text("print('ok')\n", encoding="utf-8")
+
+            buf_ok = io.StringIO()
+            with redirect_stdout(buf_ok):
+                rc_ok = maintain.main(["studio-audit", "--suite-dir", str(suite_dir), "--strict", "--json"])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(json.loads(buf_ok.getvalue())["ok"])
+
+            # Introduce leak + missing build templates + bad frontmatter
+            (audit_dir / "skills" / "lint" / "SKILL.md").write_text("# No frontmatter\n", encoding="utf-8")
+            leak_str = "Co-" + "Authored-By: Test"
+            (build_dir / "README.md").write_text(f"# Build\n{leak_str}\n", encoding="utf-8")
+            (build_dir / "templates" / "starter.txt").unlink()
+
+            buf_fail = io.StringIO()
+            with redirect_stdout(buf_fail):
+                rc_fail = maintain.main(["studio-audit", "--suite-dir", str(suite_dir), "--strict", "--json"])
+            self.assertEqual(rc_fail, 1)
+            rep = json.loads(buf_fail.getvalue())
+            b_rep = next(t for t in rep["tools"] if t["tool"] == "BuildStudio")
+            a_rep = next(t for t in rep["tools"] if t["tool"] == "AuditStudio")
+            self.assertTrue(any("leak (ai_attribution)" in v for v in b_rep["violations"]))
+            self.assertTrue(any("templates/" in v for v in b_rep["violations"]))
+            self.assertTrue(any("YAML frontmatter" in v for v in a_rep["violations"]))
+
 
 if __name__ == "__main__":
     unittest.main()

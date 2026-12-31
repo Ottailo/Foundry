@@ -1,9 +1,11 @@
 {
   "name": "Foundry",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "studioTier": "hub",
+  "maxSourceFiles": 25,
   "personal_use": true,
-  "description": "Central maintenance, test-all, bloat-check, repo-diff, radar, and VPS sync hub for the 11-tool Ottailo Suite.",
-  "cli": "python suite/Foundry/maintain.py",
+  "description": "Meta-hub for the 11-repo Ottailo Hybrid Agent Studios: tiered studio-audit, anti-leak scanning, parallel test-all, manifest-audit, repo-diff, radar, and VPS sync.",
+  "cli": "python maintain.py",
   "testCmd": "python -m unittest discover -s tests",
   "license": "MIT",
   "pinnedSources": [

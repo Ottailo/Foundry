@@ -25,8 +25,16 @@ ADD_REPO_SCRIPT = SKILLS_SCRIPTS_DIR / "add_repo.py"
 SYNC_SKILLS_SCRIPT = DEFAULT_WORKSPACE / ".agents" / "scripts" / "sync_and_verify.py"
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache"}
-SCAN_EXTS = {".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".css", ".html", ".md", ".json"}
+SCAN_EXTS = {".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".css", ".html", ".md", ".json", ".yml", ".yaml", ".service"}
 TODO_PATTERN = re.compile(r"\b" + "TO" + r"DO\b")
+TIER_MAX_FILES = {"build": 45, "audit": 25, "hub": 25}
+_LEAK_PATTERNS = [
+    ("machine_path", re.compile(r"(?:c:[/\\]users[/\\]hp|/users/hp)", re.I)),
+    ("private_ip", re.compile(r"140\.238\.65\.251")),
+    ("private_account", re.compile(r"(?:48735120|oracle_vps)", re.I)),
+    ("private_brand", re.compile(r"\b(?:voice_card|asfacile|machivital|whotstreet|ziqura|ottailobhegbe)\b", re.I)),
+    ("ai_attribution", re.compile(r"co-" + r"authored-by", re.I)),
+]
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -292,6 +300,8 @@ def cmd_bloat_check(args: argparse.Namespace) -> int:
                     violations.append("engine.manifest.json missing testCmd")
                 if not isinstance(manifest.get("pinnedSources"), list):
                     violations.append("engine.manifest.json pinnedSources must be a list")
+                if isinstance(manifest.get("studioTier"), str) and manifest["studioTier"] in TIER_MAX_FILES:
+                    max_files = max(max_files, TIER_MAX_FILES[manifest["studioTier"]])
                 if isinstance(manifest.get("maxSourceFiles"), int) and manifest["maxSourceFiles"] > max_files:
                     max_files = manifest["maxSourceFiles"]
             except (OSError, json.JSONDecodeError) as exc:
@@ -589,8 +599,130 @@ def cmd_skills_check(args: argparse.Namespace) -> int:
     return rc
 
 
+def _validate_skill_frontmatter(skill_md: Path) -> list[str]:
+    """Ensure a portable SKILL.md starts with YAML frontmatter containing name and description."""
+    try:
+        text = skill_md.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return [f"{skill_md.name}: unreadable ({exc})"]
+    lines = text.splitlines()
+    if len(lines) < 3 or lines[0].strip() != "---":
+        return [f"{skill_md.parent.name}/SKILL.md missing YAML frontmatter"]
+    end_idx = None
+    for idx in range(1, min(len(lines), 40)):
+        if lines[idx].strip() == "---":
+            end_idx = idx
+            break
+    if end_idx is None:
+        return [f"{skill_md.parent.name}/SKILL.md unclosed YAML frontmatter"]
+    fm_block = "\n".join(lines[1:end_idx])
+    violations: list[str] = []
+    if not re.search(r"^name:\s*\S+", fm_block, re.MULTILINE):
+        violations.append(f"{skill_md.parent.name}/SKILL.md frontmatter missing name")
+    if not re.search(r"^description:\s*\S+", fm_block, re.MULTILINE):
+        violations.append(f"{skill_md.parent.name}/SKILL.md frontmatter missing description")
+    return violations
+
+
+def _scan_leaks(tool_dir: Path, tool_name: str) -> list[str]:
+    """Scan all text files in tool_dir for private paths, IPs, brands, or AI attribution."""
+    violations: list[str] = []
+    for fpath in _iter_tool_files(tool_dir):
+        if fpath.suffix.lower() not in SCAN_EXTS:
+            continue
+        rel = fpath.relative_to(tool_dir).as_posix()
+        if tool_name == "Foundry" and rel in {"maintain.py", "tests/test_foundry.py"}:
+            continue
+        try:
+            text = fpath.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for label, pat in _LEAK_PATTERNS:
+            for idx, line in enumerate(text.splitlines(), 1):
+                if pat.search(line):
+                    violations.append(f"leak ({label}) in {rel}:{idx}")
+                    break
+    return violations
+
+
+def _audit_single_studio(tool_dir: Path, manifest: dict, strict: bool = False) -> tuple[list[str], bool]:
+    """Validate tiered Studio contract and anti-leak rules for a single suite tool."""
+    name = manifest.get("name", tool_dir.name)
+    tier = manifest.get("studioTier")
+    violations: list[str] = []
+
+    if tier is None:
+        if strict:
+            violations.append("missing studioTier (expected build, audit, or hub)")
+        return violations + _scan_leaks(tool_dir, name), False
+
+    if tier not in TIER_MAX_FILES:
+        violations.append(f"invalid studioTier: {tier!r} (expected build, audit, or hub)")
+        return violations + _scan_leaks(tool_dir, name), True
+
+    for req_file in ("AGENTS.md", "CLAUDE.md", "README.md", "docs/TOOLS.md", "THIRD_PARTY_NOTICES.md"):
+        if not (tool_dir / req_file).is_file():
+            violations.append(f"missing {req_file}")
+
+    skills_dir = tool_dir / "skills"
+    skill_files = sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []
+    if not skill_files:
+        violations.append("missing skills/*/SKILL.md")
+    else:
+        for sf in skill_files:
+            violations.extend(_validate_skill_frontmatter(sf))
+
+    if tier in ("build", "audit"):
+        if not ((tool_dir / "setup" / "install.py").is_file() or (tool_dir / "setup" / "install.mjs").is_file()):
+            violations.append("missing setup/install.py or setup/install.mjs")
+
+    if tier == "build":
+        templates_dir = tool_dir / "templates"
+        pipelines_dir = tool_dir / "pipelines"
+        if not templates_dir.is_dir() or not any(templates_dir.rglob("*")):
+            violations.append("build studio requires non-empty templates/ directory")
+        if not pipelines_dir.is_dir() or not any(pipelines_dir.iterdir()):
+            violations.append("build studio requires non-empty pipelines/ directory")
+
+    violations.extend(_scan_leaks(tool_dir, name))
+    return violations, True
+
+
+def cmd_studio_audit(args: argparse.Namespace) -> int:
+    suite_dir = Path(args.suite_dir).resolve()
+    manifests = discover_manifests(suite_dir)
+    if not manifests:
+        print(f"No suite tools found in {suite_dir}", file=sys.stderr)
+        return 1
+
+    report = []
+    all_ok = True
+    for tool_dir, data in manifests:
+        violations, checked_tier = _audit_single_studio(tool_dir, data, strict=bool(getattr(args, "strict", False)))
+        ok = len(violations) == 0
+        if not ok:
+            all_ok = False
+        report.append({
+            "tool": data.get("name", tool_dir.name),
+            "tier": data.get("studioTier", "legacy" if not checked_tier else data.get("studioTier")),
+            "ok": ok,
+            "violations": violations,
+        })
+
+    if args.json:
+        print(json.dumps({"ok": all_ok, "count": len(report), "tools": report}, indent=2))
+    else:
+        print(f"Studio Audit ({len(report)} tools in {suite_dir}):")
+        for r in report:
+            tag = "PASS" if r["ok"] else "FAIL"
+            print(f"  [{tag}] {r['tool']} (tier={r['tier']})")
+            for v in r["violations"]:
+                print(f"         - {v}")
+    return 0 if all_ok else 1
+
+
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """Single-command suite health gate: manifest-audit + registry-sync + bloat-check + parallel test-all."""
+    """Single-command suite health gate: manifest-audit + registry-sync + studio-audit + bloat-check + parallel test-all."""
     suite_dir = Path(args.suite_dir).resolve()
     manifests = discover_manifests(suite_dir)
     if not manifests:
@@ -611,6 +743,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         manifest_ok = False
         manifest_issues.extend(reg_issues)
 
+    studio_ok = True
+    studio_issues: list[str] = []
+    for tool_dir, data in manifests:
+        sv, _ = _audit_single_studio(tool_dir, data, strict=False)
+        if sv:
+            studio_ok = False
+            studio_issues.extend(f"{data.get('name', tool_dir.name)}: {item}" for item in sv)
+
     bloat_buf = io.StringIO()
     bloat_args = argparse.Namespace(suite_dir=str(suite_dir), max_files=args.max_files, json=True)
     orig_stdout = sys.stdout
@@ -624,12 +764,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     tests_ok, test_results = _run_all_tests(manifests, parallel=not args.sequential, workers=args.workers, no_fail_fast=True)
 
-    overall_ok = manifest_ok and bloat_ok and tests_ok
+    overall_ok = manifest_ok and studio_ok and bloat_ok and tests_ok
     payload = {
         "ok": overall_ok,
         "suite_dir": str(suite_dir),
         "checks": {
             "manifest_audit": {"ok": manifest_ok, "issues": manifest_issues},
+            "studio_audit": {"ok": studio_ok, "issues": studio_issues},
             "bloat_check": {"ok": bloat_ok, "tools": bloat_data.get("tools", [])},
             "test_all": {"ok": tests_ok, "passed": sum(1 for r in test_results if r["ok"]), "total": len(test_results), "results": test_results},
         },
@@ -641,6 +782,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         print(f"Foundry Doctor ({len(manifests)} tools in {suite_dir}):")
         print(f"  [{'PASS' if manifest_ok else 'FAIL'}] manifest-audit & registry-sync")
         for issue in manifest_issues:
+            print(f"         - {issue}")
+        print(f"  [{'PASS' if studio_ok else 'FAIL'}] studio-audit & leak-scan")
+        for issue in studio_issues:
             print(f"         - {issue}")
         print(f"  [{'PASS' if bloat_ok else 'FAIL'}] bloat-check")
         for t in bloat_data.get("tools", []):
@@ -701,7 +845,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_skills.add_argument("--budget", type=int, default=0, help="Fail if total skill description tokens exceed budget")
     p_skills.add_argument("--top", type=int, default=0, help="Show top N heaviest skills by token cost")
 
-    p_doctor = sub.add_parser("doctor", help="Run manifest-audit, registry-sync, bloat-check, and parallel test-all")
+    p_studio = sub.add_parser("studio-audit", help="Validate tiered Studio contracts, SKILL.md frontmatter, and anti-leak rules")
+    p_studio.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
+    p_studio.add_argument("--strict", action="store_true", help="Fail if any tool is missing studioTier")
+    p_studio.add_argument("--json", action="store_true")
+
+    p_doctor = sub.add_parser("doctor", help="Run manifest-audit, registry-sync, studio-audit, bloat-check, and parallel test-all")
     p_doctor.add_argument("--suite-dir", default=str(DEFAULT_SUITE_DIR))
     p_doctor.add_argument("--max-files", type=int, default=15)
     p_doctor.add_argument("--sequential", action="store_true")
@@ -729,6 +878,7 @@ def main(argv: list[str] | None = None) -> int:
         "onboard": cmd_onboard,
         "skills-check": cmd_skills_check,
         "doctor": cmd_doctor,
+        "studio-audit": cmd_studio_audit,
         "bloat-check": cmd_bloat_check,
     }
     return handlers[args.cmd](args)
