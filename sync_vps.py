@@ -13,9 +13,9 @@ from pathlib import Path
 
 FOUNDRY_DIR = Path(__file__).resolve().parent
 DEFAULT_SUITE_DIR = FOUNDRY_DIR.parent
-DEFAULT_SSH_KEY = os.environ.get("SUITE_VPS_SSH_KEY", "")
-DEFAULT_HOST = os.environ.get("SUITE_VPS_HOST", "")
-DEFAULT_REMOTE_DIR = "/opt/ottailo-suite"
+DEFAULT_SSH_KEY = os.environ.get("STUDIOS_VPS_SSH_KEY") or os.environ.get("SUITE_VPS_SSH_KEY", "")
+DEFAULT_HOST = os.environ.get("STUDIOS_VPS_HOST") or os.environ.get("SUITE_VPS_HOST", "")
+DEFAULT_REMOTE_DIR = "/opt/ottailo-studios"
 EXCLUDE_DIRS = {"node_modules", ".git", "__pycache__", ".pytest_cache", "dist", "build"}
 
 if hasattr(sys.stdout, "reconfigure"):
