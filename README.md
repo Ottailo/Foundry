@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Foundry Meta-Hub Banner" width="100%" />
-</p>
-
-<p align="center">
   <img src="https://img.shields.io/badge/version-2.0.0-38bdf8?style=flat-square" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/tier-meta--hub-0ea5e9?style=flat-square" alt="Meta-Hub" />
   <img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" />
