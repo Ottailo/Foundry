@@ -1,21 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 260" width="1200" height="260" role="img" aria-label="Foundry Studio Banner">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#07090f"/>
-      <stop offset="100%" stop-color="#0f172a"/>
-    </linearGradient>
-    <linearGradient id="acc" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#0ea5e9"/>
-    </linearGradient>
-  </defs>
-  <rect width="1200" height="260" rx="16" fill="url(#bg)"/>
-  <path d="M0 65 H1200 M0 130 H1200 M0 195 H1200 M300 0 V260 M600 0 V260 M900 0 V260" stroke="#1e293b" stroke-width="1" opacity="0.5"/>
-  <rect x="48" y="48" width="164" height="164" rx="20" fill="#0b1120" stroke="url(#acc)" stroke-width="2.5"/>
-  <path d="M80 90 L130 60 L180 90 L180 150 L130 180 L80 150 Z" fill="none" stroke="url(#acc)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="248" y="54" width="148" height="28" rx="6" fill="#38bdf8" fill-opacity="0.16" stroke="#38bdf8" stroke-width="1"/>
-  <text x="322" y="73" text-anchor="middle" fill="#0ea5e9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="1.5">META-HUB</text>
-  <text x="248" y="138" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="58" font-weight="800" letter-spacing="-1.5">Foundry</text>
-  <text x="248" y="182" fill="#94a3b8" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="22" font-weight="500">Central governance, studio-audit, leak-scan &amp; parallel test hub</text>
-  <text x="248" y="216" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14">github.com/Ottailo/Foundry  |  v2.0.0  |  MIT</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="Foundry">
+  <title>Foundry</title>
+  <rect width="1200" height="300" fill="#F4F1EA"/>
+  <text x="64" y="96" fill="#161615" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="50" font-weight="600" letter-spacing="-1">Foundry</text>
+  <text x="320" y="92" fill="#57534E" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="20" font-weight="400">Runs manifest, leak, and unit checks across eleven studios.</text>
+  <line x1="64" y1="136" x2="1136" y2="136" stroke="#D6CFC2" stroke-width="1"/>
+  <text x="64" y="176" fill="#78716C" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">MANIFESTS</text>
+  <text x="64" y="212" fill="#161615" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="500">11 / 11 valid</text>
+  <text x="340" y="176" fill="#78716C" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">LEAK SCAN</text>
+  <text x="340" y="212" fill="#15803D" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="500">0 leaks</text>
+  <text x="616" y="176" fill="#78716C" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">PINNED REPOS</text>
+  <text x="616" y="212" fill="#161615" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="500">59 up-to-date</text>
+  <text x="920" y="176" fill="#78716C" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">COMMAND</text>
+  <text x="920" y="212" fill="#1D4ED8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="500">maintain.py doctor</text>
 </svg>
